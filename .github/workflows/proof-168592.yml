@@ -1,0 +1,51 @@
+# TEMPORARY Windows A/B for #168592. Never merge. Commit as .github/workflows/proof-168592.yml with
+# stale_driver.py at .github/proof-168592/stale_driver.py on branch proof/168592-win = tip of
+# fix/p01-win-stale + these two files. No other workflow listens on proof/**.
+# Expect, phase "files present":  both legs guard_exit=1, owner_install_gone=null (control)
+#         phase "files deleted":  base guard_exit=1, gone=null | head guard_exit=0, gone=true
+#         phase "after the turn failed": base old_alive=true, new_pid=null
+#                                        head old_alive=false, runs_from_new_package=true
+# If "setup" or "gateway up" is not healthy on BOTH legs the run proves nothing.
+name: proof-168592
+on:
+  push:
+    branches: ['proof/168592-win']
+permissions:
+  contents: read
+jobs:
+  leg:
+    strategy:
+      fail-fast: false
+      matrix:
+        leg: [base, head]
+    name: ${{ matrix.leg }}
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ./.github/actions/setup-pm
+        id: pm
+        with:
+          extras: '[]'
+      - name: Tree under test
+        shell: bash
+        run: |
+          ref=HEAD
+          [ "${{ matrix.leg }}" = base ] && ref=$(git merge-base origin/main HEAD)
+          git worktree add --detach ../tree "$ref"
+          git -C ../tree log -1 --format='RESULT tree %H %s'
+      - name: Driver
+        shell: bash
+        env:
+          PYTHONPATH: ${{ github.workspace }}
+          PROOF_PY: ${{ steps.pm.outputs.python-path }}
+        run: |
+          "$PROOF_PY" .github/proof-168592/stale_driver.py ../tree ../tree "${{ matrix.leg }}"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: stale-${{ matrix.leg }}
+          path: ${{ runner.temp }}/stale-*/*.*
